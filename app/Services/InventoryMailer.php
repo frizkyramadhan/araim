@@ -22,6 +22,14 @@ class InventoryMailer
      */
     public function notifyCreated(Inventory $inventory): array
     {
+        if (!$this->shouldNotify($inventory)) {
+            return [
+                'sent' => false,
+                'skipped' => true,
+                'message' => 'Inventory saved but email not sent (asset type is not enabled for notification)',
+            ];
+        }
+
         $payload = $this->buildPayload($inventory);
         $to = $this->resolveEmployeeEmail($inventory->employee_id);
 
@@ -37,29 +45,54 @@ class InventoryMailer
     }
 
     /**
-     * Notify new assignee that inventory was transferred.
+     * Notify new assignee and previous owner that inventory was transferred.
      *
      * @return array{sent: bool, skipped: bool, message: string|null}
      */
     public function notifyTransferred(Inventory $oldInventory, Inventory $newInventory): array
     {
-        $payload = $this->buildPayload($newInventory);
-        $fromPayload = $this->buildPayload($oldInventory);
-        $to = $this->resolveEmployeeEmail($newInventory->employee_id);
-
-        if ($to === null) {
+        if (!$this->shouldNotify($newInventory)) {
             return [
                 'sent' => false,
                 'skipped' => true,
-                'message' => 'Inventory transferred but email not sent (employee has no valid email)',
+                'message' => 'Inventory transferred but email not sent (asset type is not enabled for notification)',
             ];
         }
 
-        return $this->sendMailable(
+        $payload = $this->buildPayload($newInventory);
+        $fromPayload = $this->buildPayload($oldInventory);
+
+        $toEmails = [];
+        $newEmail = $this->resolveEmployeeEmail($newInventory->employee_id);
+        $previousEmail = $this->resolveEmployeeEmail($oldInventory->employee_id);
+
+        if ($newEmail !== null) {
+            $toEmails[] = $newEmail;
+        }
+        if ($previousEmail !== null && $previousEmail !== $newEmail) {
+            $toEmails[] = $previousEmail;
+        }
+
+        if (empty($toEmails)) {
+            return [
+                'sent' => false,
+                'skipped' => true,
+                'message' => 'Inventory transferred but email not sent (new and previous employees have no valid email)',
+            ];
+        }
+
+        $result = $this->sendMailable(
             new InventoryTransferredMail($payload, $fromPayload),
-            $to,
+            $toEmails,
             $this->defaultCc()
         );
+
+        if ($result['sent'] && ($newEmail === null || $previousEmail === null)) {
+            $missing = $newEmail === null ? 'new assignee' : 'previous owner';
+            $result['message'] = 'Inventory transferred; email sent but skipped ' . $missing . ' (no valid email)';
+        }
+
+        return $result;
     }
 
     /**
@@ -158,17 +191,65 @@ class InventoryMailer
      */
     public function defaultCc(): array
     {
-        if (Storage::disk('local')->exists(self::CC_SETTINGS_PATH)) {
-            $raw = Storage::disk('local')->get(self::CC_SETTINGS_PATH);
-            $decoded = json_decode($raw, true);
-            $emails = is_array($decoded) ? ($decoded['emails'] ?? []) : [];
-
-            return $this->normalizeEmails($emails);
+        $settings = $this->readSettings();
+        if ($settings !== null) {
+            return $this->normalizeEmails($settings['emails'] ?? []);
         }
 
         $cc = config('mail.inventory_cc', []);
 
         return $this->normalizeEmails(is_array($cc) ? $cc : []);
+    }
+
+    /**
+     * Asset types allowed to trigger production email.
+     * null means the filter has not been saved yet, so every asset type is allowed.
+     *
+     * @return int[]|null
+     */
+    public function notifyAssetIds(): ?array
+    {
+        $settings = $this->readSettings();
+        if ($settings === null || !array_key_exists('asset_ids', $settings)) {
+            return null;
+        }
+
+        $ids = array_map('intval', (array) $settings['asset_ids']);
+
+        return array_values(array_unique(array_filter($ids)));
+    }
+
+    public function shouldNotify(Inventory $inventory): bool
+    {
+        $allowed = $this->notifyAssetIds();
+        if ($allowed === null) {
+            return true;
+        }
+
+        return in_array((int) $inventory->asset_id, $allowed, true);
+    }
+
+    /**
+     * Persist CC list and allowed asset types from the email-debug page.
+     *
+     * @param  mixed  $emails
+     * @param  mixed  $assetIds
+     * @return array{emails: string[], asset_ids: int[]}
+     */
+    public function saveSettings($emails, $assetIds): array
+    {
+        $normalizedEmails = $this->normalizeEmails($emails);
+        $normalizedAssetIds = array_values(array_unique(array_filter(array_map('intval', (array) $assetIds))));
+
+        $this->writeSettings([
+            'emails' => $normalizedEmails,
+            'asset_ids' => $normalizedAssetIds,
+        ]);
+
+        return [
+            'emails' => $normalizedEmails,
+            'asset_ids' => $normalizedAssetIds,
+        ];
     }
 
     /**
@@ -179,14 +260,15 @@ class InventoryMailer
      */
     public function saveCc($emails): array
     {
-        $normalized = $this->normalizeEmails($emails);
+        $settings = $this->readSettings() ?? [];
+        $payload = ['emails' => $this->normalizeEmails($emails)];
+        if (array_key_exists('asset_ids', $settings)) {
+            $payload['asset_ids'] = $settings['asset_ids'];
+        }
 
-        Storage::disk('local')->put(
-            self::CC_SETTINGS_PATH,
-            json_encode(['emails' => $normalized], JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES)
-        );
+        $this->writeSettings($payload);
 
-        return $normalized;
+        return $payload['emails'];
     }
 
     /**
@@ -195,6 +277,31 @@ class InventoryMailer
     public function hasSavedCcSettings(): bool
     {
         return Storage::disk('local')->exists(self::CC_SETTINGS_PATH);
+    }
+
+    /**
+     * @return array<string, mixed>|null
+     */
+    protected function readSettings(): ?array
+    {
+        if (!Storage::disk('local')->exists(self::CC_SETTINGS_PATH)) {
+            return null;
+        }
+
+        $decoded = json_decode(Storage::disk('local')->get(self::CC_SETTINGS_PATH), true);
+
+        return is_array($decoded) ? $decoded : null;
+    }
+
+    /**
+     * @param  array<string, mixed>  $settings
+     */
+    protected function writeSettings(array $settings): void
+    {
+        Storage::disk('local')->put(
+            self::CC_SETTINGS_PATH,
+            json_encode($settings, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES)
+        );
     }
 
     /**

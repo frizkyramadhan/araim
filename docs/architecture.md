@@ -144,10 +144,10 @@ This document describes the CURRENT WORKING STATE of the application architectur
 -   Mailables: `InventoryCreatedMail`, `InventoryTransferredMail`
 -   Views: `resources/views/emails/inventory_created.blade.php`, `inventory_transferred.blade.php` (table/inline CSS for Outlook & Thunderbird)
 -   Create hook: `InventoryController::store` → `notifyCreated`
--   Transfer hook: `InventoryController::transferProcess` → `notifyTransferred`
+-   Transfer hook: `InventoryController::transferProcess` → `notifyTransferred` (TO = new assignee + previous owner)
 -   Failures never roll back inventory save; flash `warning` when skipped/failed
 -   Debug controller: `InventoryEmailDebugController` (`check_role:admin`)
--   Production CC saved to `storage/app/settings/inventory_mail_cc.json` via email-debug; env `INVENTORY_MAIL_CC` is fallback only until first save
+-   Production CC and allowed asset types saved to `storage/app/settings/inventory_mail_cc.json` via email-debug. Until `asset_ids` is saved, every asset type still sends email. Env `INVENTORY_MAIL_CC` is the CC fallback only until the first save.
 
 **Data Flow**:
 
