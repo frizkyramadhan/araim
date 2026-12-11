@@ -2,6 +2,8 @@
 
 namespace App\Http\Controllers;
 
+use App\Models\Asset;
+use App\Models\Category;
 use App\Models\Inventory;
 use App\Services\InventoryMailer;
 use Illuminate\Http\Request;
@@ -24,13 +26,21 @@ class InventoryEmailDebugController extends Controller
             ->get(['id', 'inventory_no', 'employee_id', 'asset_id', 'model_asset']);
         $defaultCc = implode(', ', $mailer->defaultCc());
         $ccFromSavedSettings = $mailer->hasSavedCcSettings();
+        $notifyAssetIds = $mailer->notifyAssetIds();
+        $assets = Asset::with('category')
+            ->where('asset_status', '1')
+            ->orderBy(Category::select('category_name')->whereColumn('categories.id', 'assets.category_id'))
+            ->orderBy('asset_name', 'asc')
+            ->get();
 
         return view('inventories.email_debug', compact(
             'title',
             'subtitle',
             'inventories',
             'defaultCc',
-            'ccFromSavedSettings'
+            'ccFromSavedSettings',
+            'notifyAssetIds',
+            'assets'
         ));
     }
 
@@ -38,13 +48,17 @@ class InventoryEmailDebugController extends Controller
     {
         $request->validate([
             'inventory_mail_cc' => 'nullable|string',
+            'asset_ids' => 'nullable|array',
+            'asset_ids.*' => 'integer|exists:assets,id',
         ]);
 
-        $saved = $mailer->saveCc($request->input('inventory_mail_cc', ''));
-        $count = count($saved);
-        $message = $count > 0
-            ? "Production CC saved ({$count} address(es)). Used on inventory create/transfer."
-            : 'Production CC cleared. Create/transfer emails will send without CC.';
+        $saved = $mailer->saveSettings(
+            $request->input('inventory_mail_cc', ''),
+            $request->input('asset_ids', [])
+        );
+        $emailCount = count($saved['emails']);
+        $assetCount = count($saved['asset_ids']);
+        $message = "Settings saved. CC: {$emailCount} address(es). Asset types that receive email: {$assetCount}.";
 
         return redirect()
             ->route('inventories.emailDebug')

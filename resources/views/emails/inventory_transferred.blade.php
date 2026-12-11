@@ -245,9 +245,16 @@
                                     <tr>
                                         <td style="padding: 12px 15px; background-color: #ffffff;">
                                             <p
-                                                style="margin: 0; font-size: 12px; color: #2c3e50; line-height: 1.6; font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif; text-align: justify;">
+                                                style="margin: 0 0 10px 0; font-size: 12px; color: #2c3e50; line-height: 1.6; font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif; text-align: justify;">
                                                 Please take care of this inventory item and report any issues to the
                                                 asset management team.
+                                            </p>
+                                            <p
+                                                style="margin: 0; font-size: 12px; color: #2c3e50; line-height: 1.6; font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif; text-align: justify;">
+                                                To view the list of assets assigned to you, open
+                                                <strong style="color: #1e3c72;">ARKA HERO</strong> &rarr;
+                                                <strong style="color: #1e3c72;">My Profile</strong>, then open the
+                                                <strong style="color: #1e3c72;">Inventories</strong> tab.
                                             </p>
                                         </td>
                                     </tr>
